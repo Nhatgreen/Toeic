@@ -151,7 +151,13 @@
     let html = `
       <button class="nav-item ${ui.activeView === 'dashboard' ? 'active' : ''}" data-view="dashboard">
         <div class="nav-item-top">
-          <span>📊 Tổng quan &amp; Lộ trình</span>
+          <span>📊 Tổng quan</span>
+        </div>
+      </button>
+      <button class="nav-item ${ui.activeView === 'roadmap' ? 'active' : ''}" data-view="roadmap">
+        <div class="nav-item-top">
+          <span>🎯 Lộ trình của tôi</span>
+          <span class="nav-count">0 → 850+</span>
         </div>
       </button>
       <div class="nav-section-label">Các khóa học (${DATA.tabs.length} tab)</div>
@@ -508,11 +514,286 @@
     `;
   }
 
+  const ROADMAP_PHASES = [
+    {
+      id: 'phase-1',
+      badge: 'Giai đoạn 1 • Tuần 1–8',
+      title: 'Lấy gốc & Xây nền tảng (0 → 400–450 điểm)',
+      desc: 'Xây lại phát âm, bảng chữ cái, từ loại, các thì căn bản và kỹ năng nghe số/giờ/chép chính tả trước khi vào đề TOEIC.',
+      tip: 'Mẹo 30–45p/ngày: Học cuốn chiếu mỗi ngày 1 Ngày trong "48 Ngày lấy gốc". Phần "Xóa mù" chỉ cần học nhanh Bài 1–43 rồi chuyển thẳng sang 48 Ngày.',
+      steps: [
+        {
+          title: 'Bước 1.1: Xóa mù tiếng Anh cấp tốc (Tuần 1–2)',
+          desc: 'Học 2–3 bài/ngày từ Bài 1–43 (Alphabet, Số, Ngày tháng, Thời gian, To be, Thì cơ bản).',
+          tabId: 'xoa-mu',
+          sectionIds: null,
+        },
+        {
+          title: 'Bước 1.2: 48 ngày lấy gốc toàn diện (Tuần 3–8)',
+          desc: 'Mỗi ngày 1 Ngày (1 bài học + 1 bài thi online). Chú ý Ngày 1–19 (Ngữ âm & Thì) và Ngày 29–34 (Nghe chép chính tả).',
+          tabId: '48-ngay',
+          sectionIds: null,
+        },
+        {
+          title: 'Bước 1.3: Bổ trợ ngữ pháp trọng tâm (Song song Tuần 6–8)',
+          desc: 'Củng cố Danh động từ, Động từ nguyên mẫu, Câu bị động, Mệnh đề quan hệ & Câu điều kiện.',
+          tabId: 'bo-tro-ngu-phap',
+          sectionIds: null,
+        },
+      ],
+    },
+    {
+      id: 'phase-2',
+      badge: 'Giai đoạn 2 • Tuần 9–16',
+      title: 'Từ vựng cốt lõi & Chinh phục Nghe Part 1–4 (450 → 600+)',
+      desc: 'Kết hợp 10 phút flashcard từ vựng mỗi ngày với luyện phản xạ từng Part Nghe theo format TOEIC chuẩn.',
+      tip: 'Mẹo: Sau khi làm bài nghe, luôn nghe lại 1–2 lần những câu sai kèm transcript để tai quen nối âm và giọng Anh–Úc–Mỹ.',
+      steps: [
+        {
+          title: 'Từ vựng Nghe hằng ngày (10 phút đầu buổi)',
+          desc: '800 từ vựng trọng điểm Kỹ năng Nghe (10 phần) trên englishmastery.asia + flashcard.',
+          tabId: 'nghe-doc',
+          sectionIds: ['nghe-doc-s1'],
+        },
+        {
+          title: 'Part 1: Mô tả tranh (Tuần 9–10)',
+          desc: '35 bài + 150 từ vựng Part 1. Mục tiêu: đúng 5–6/6 câu.',
+          tabId: 'nghe-doc',
+          sectionIds: ['nghe-doc-s2'],
+        },
+        {
+          title: 'Part 2: Hỏi đáp (Tuần 11–12)',
+          desc: '26 bài luyện Wh-, Yes/No và câu hỏi gián tiếp. Mục tiêu: đúng 19–22/25 câu.',
+          tabId: 'nghe-doc',
+          sectionIds: ['nghe-doc-s3'],
+        },
+        {
+          title: 'Part 3: Hội thoại ngắn (Tuần 13–14)',
+          desc: '25 bài luyện đọc trước câu hỏi và bắt từ khóa paraphrase.',
+          tabId: 'nghe-doc',
+          sectionIds: ['nghe-doc-s4'],
+        },
+        {
+          title: 'Part 4: Bài nói chuyện ngắn (Tuần 15–16)',
+          desc: '38 bài luyện nghe độc thoại đa chủ đề. Mục tiêu Listening đạt 330–380+.',
+          tabId: 'nghe-doc',
+          sectionIds: ['nghe-doc-s5'],
+        },
+      ],
+    },
+    {
+      id: 'phase-3',
+      badge: 'Giai đoạn 3 • Tuần 17–22',
+      title: 'Tăng tốc Đọc hiểu Part 5–6–7 (600 → 750+)',
+      desc: 'Tăng tốc xử lý ngữ pháp câu trong 20 phút cho Part 5–6 để dành 50+ phút cho bài đọc Part 7.',
+      tip: 'Mẹo: Bấm giờ khi làm Part 5–6 (tối đa 30 giây/câu). Với Part 7, tập kỹ năng tìm ý chính & paraphrase thay vì dịch từng từ.',
+      steps: [
+        {
+          title: 'Từ vựng Đọc hằng ngày (10 phút đầu buổi)',
+          desc: '800 từ vựng trọng điểm Kỹ năng Đọc 2024 (10 phần).',
+          tabId: 'nghe-doc',
+          sectionIds: ['nghe-doc-s6'],
+        },
+        {
+          title: 'Part 5–6: Hoàn thành câu & đoạn văn (Tuần 17–19)',
+          desc: '80 bài trọng điểm ngữ pháp + từ loại + liên từ. Mục tiêu: ≥ 36/46 câu.',
+          tabId: 'nghe-doc',
+          sectionIds: ['nghe-doc-s7'],
+        },
+        {
+          title: 'Part 7: Đọc hiểu + 2000 từ vựng (Tuần 20–21)',
+          desc: '26 bài luyện đọc đơn, kép, ba và câu hỏi suy luận.',
+          tabId: 'nghe-doc',
+          sectionIds: ['nghe-doc-s8'],
+        },
+        {
+          title: 'Livestream Part 5–6–7 xu hướng mới nhất (Tuần 22)',
+          desc: '15 buổi chữa bộ câu hỏi bám sát đề thi thật mới nhất.',
+          tabId: 'nghe-doc',
+          sectionIds: ['nghe-doc-s9'],
+        },
+      ],
+    },
+    {
+      id: 'phase-4',
+      badge: 'Giai đoạn 4 • Tuần 23–26+',
+      title: 'Luyện đề thực chiến & Bứt phá 750–850+',
+      desc: 'Chia 1 đề Full Test (120p) thành 4 buổi 35–45p trong tuần (Nghe → Chữa Nghe → Đọc 1 → Đọc 2 + Chữa), cuối tuần làm Full Test để rèn sức bền.',
+      tip: 'Mẹo: Mỗi lần làm xong 1 đề, lưu ngay điểm Listening + Reading vào "Nhật ký điểm thi thử" ở tab Tổng quan để theo dõi độ tiến bộ.',
+      steps: [
+        {
+          title: 'Khởi động: Đề New Format & Bộ đề 2023 (3–5 đề)',
+          desc: 'Làm quen áp lực thời gian, đặt mốc vượt 650–700 điểm.',
+          tabId: 'luyen-de',
+          sectionIds: ['luyen-de-left-s1'],
+        },
+        {
+          title: 'Tăng tốc: Bộ đề sát đề thật 2023–2025 (8–10 đề)',
+          desc: 'Luyện đều bộ đề 2024–2025 để giữ phong độ ổn định 750–820+.',
+          tabId: 'luyen-de',
+          sectionIds: ['luyen-de-right-s1'],
+        },
+        {
+          title: 'Nước rút: Đề nâng cao 850+ & Bộ đề ETS 2026',
+          desc: 'Chinh phục 2 đề nâng cao 850+ và bộ đề ETS 2026 mới nhất.',
+          tabId: 'luyen-de',
+          sectionIds: ['luyen-de-left-s2', 'luyen-de-left-s3', 'luyen-de-left-s4'],
+        },
+      ],
+    },
+  ];
+
+  function getScopeStats(tabId, sectionIds) {
+    const tab = DATA.tabs.find((t) => t.id === tabId);
+    if (!tab) return { done: 0, total: 0, pct: 0 };
+    const secs = sectionIds
+      ? tab.sections.filter((s) => sectionIds.includes(s.id))
+      : tab.sections;
+    let total = 0;
+    let done = 0;
+    for (const s of secs) {
+      for (const l of s.lessons) {
+        total++;
+        if (state.completed[l.id]) done++;
+      }
+    }
+    return { done, total, pct: total ? Math.round((done / total) * 100) : 0 };
+  }
+
+  function renderRoadmap() {
+    let totalAll = 0;
+    let doneAll = 0;
+    const phaseCardsHtml = ROADMAP_PHASES.map((phase) => {
+      let pTotal = 0;
+      let pDone = 0;
+      const stepsHtml = phase.steps
+        .map((st) => {
+          const stats = getScopeStats(st.tabId, st.sectionIds);
+          pTotal += stats.total;
+          pDone += stats.done;
+          const jumpSec = st.sectionIds && st.sectionIds.length ? st.sectionIds[0] : '';
+          return `
+            <div class="roadmap-step">
+              <div class="roadmap-step-info">
+                <strong>${escapeHtml(st.title)}</strong>
+                <p>${escapeHtml(st.desc)}</p>
+              </div>
+              <div class="roadmap-step-actions">
+                <span class="sec-badge ${stats.total > 0 && stats.done === stats.total ? 'done' : ''}">${stats.done} / ${stats.total} (${stats.pct}%)</span>
+                <button class="btn btn-primary btn-sm" data-roadmap-tab="${escapeHtml(st.tabId)}" data-roadmap-sec="${escapeHtml(jumpSec)}">
+                  Học ngay →
+                </button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      totalAll += pTotal;
+      doneAll += pDone;
+      const pPct = pTotal ? Math.round((pDone / pTotal) * 100) : 0;
+
+      return `
+        <article class="phase-card">
+          <div class="phase-head">
+            <div>
+              <span class="phase-badge">${escapeHtml(phase.badge)}</span>
+              <h3>${escapeHtml(phase.title)}</h3>
+              <p class="page-desc">${escapeHtml(phase.desc)}</p>
+            </div>
+            <div class="phase-progress-box">
+              <strong>${pDone} / ${pTotal} bài (${pPct}%)</strong>
+              <div class="progress-track sm" style="margin-top:6px;">
+                <div class="progress-fill" style="width:${pPct}%"></div>
+              </div>
+            </div>
+          </div>
+          <div class="phase-steps">${stepsHtml}</div>
+          <div class="phase-tip">💡 ${escapeHtml(phase.tip)}</div>
+        </article>
+      `;
+    }).join('');
+
+    const pctAll = totalAll ? Math.round((doneAll / totalAll) * 100) : 0;
+
+    return `
+      <div class="page-header">
+        <div>
+          <span class="level-pill">Lộ trình cá nhân hóa • ~26 tuần (6 tháng)</span>
+          <h2>Mất gốc (&lt;350) → TOEIC Nghe - Đọc 650–850+</h2>
+          <p class="page-desc">Thiết kế riêng cho quỹ thời gian <strong>30–45 phút/ngày</strong>. Tiến độ tự động đồng bộ từ các bài bạn đánh dấu.</p>
+        </div>
+        <div class="stat-card" style="min-width:210px;padding:12px 16px;">
+          <div class="stat-label">Tiến độ theo lộ trình 2 kỹ năng</div>
+          <div class="stat-value" style="font-size:1.25rem;">${doneAll} / ${totalAll} (${pctAll}%)</div>
+          <div class="progress-track sm" style="margin-top:6px;">
+            <div class="progress-fill" style="width:${pctAll}%"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-heading">
+        <span>⏱ Cấu trúc 1 buổi học chuẩn (35–45 phút/ngày)</span>
+      </div>
+      <div class="routine-grid">
+        <div class="routine-card">
+          <div class="routine-time">10 phút đầu</div>
+          <h4>Từ vựng / Ôn tập</h4>
+          <p>Học flashcard bộ 800 từ vựng hoặc rà lại các bài đã gắn dấu sao ★.</p>
+        </div>
+        <div class="routine-card">
+          <div class="routine-time">20–25 phút chính</div>
+          <h4>Học bài giảng &amp; Làm đề</h4>
+          <p>Xem video bài giảng, làm file đề hoặc bài thi online đúng Part đang theo.</p>
+        </div>
+        <div class="routine-card">
+          <div class="routine-time">5–10 phút cuối</div>
+          <h4>Chữa lỗi &amp; Ghi chú</h4>
+          <p>Nghe lại câu sai, bấm nút 📝 trên từng bài để lưu lỗi hay nhầm.</p>
+        </div>
+      </div>
+
+      <div class="section-heading">
+        <span>🗺 4 Giai đoạn học tập chi tiết</span>
+      </div>
+      <div class="phase-list">${phaseCardsHtml}</div>
+    `;
+  }
+
+  function bindRoadmapEvents() {
+    document.querySelectorAll('[data-roadmap-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tabId = btn.dataset.roadmapTab;
+        const secId = btn.dataset.roadmapSec;
+        ui.activeView = tabId;
+        ui.statusFilter = 'all';
+        ui.kindFilter = 'all';
+        ui.search = '';
+        if (secId && state.collapsed[secId]) {
+          delete state.collapsed[secId];
+          saveState();
+        }
+        renderAll();
+        if (secId) {
+          setTimeout(() => {
+            const el = document.querySelector(`[data-sec-card="${secId}"]`);
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 60);
+        } else {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      });
+    });
+  }
+
   function renderMain() {
     const container = document.getElementById('viewContainer');
     if (ui.activeView === 'dashboard') {
       container.innerHTML = renderDashboard();
       bindDashboardEvents();
+    } else if (ui.activeView === 'roadmap') {
+      container.innerHTML = renderRoadmap();
+      bindRoadmapEvents();
     } else {
       const tab = DATA.tabs.find((t) => t.id === ui.activeView) || DATA.tabs[0];
       container.innerHTML = renderTabView(tab);
