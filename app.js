@@ -1301,7 +1301,7 @@
         <div class="box-panel">
           <h4>1. Đăng nhập nhanh bằng Google (Khuyên dùng)</h4>
           <p class="page-desc" style="font-size:0.8rem;">
-            Đăng nhập 1 chạm để đồng bộ tiến độ giữa máy tính &amp; điện thoại qua Supabase, đồng thời cấp quyền đọc trực tiếp Google Trang tính.
+            Đăng nhập 1 chạm để đồng bộ tiến độ giữa máy tính &amp; điện thoại qua Supabase.
           </p>
           <button class="btn btn-google" id="modalGoogleBtn">
             <svg width="16" height="16" viewBox="0 0 24 24">
@@ -1312,6 +1312,9 @@
             </svg>
             <span>Tiếp tục với Google</span>
           </button>
+          <div style="font-size:0.74rem;color:var(--text-muted);">
+            Nếu gặp <strong>Lỗi 403: access_denied</strong>, hãy thêm Gmail của bạn vào mục <strong>Test users</strong> trên Google Cloud Console (OAuth consent screen) hoặc đăng nhập bằng Email bên dưới.
+          </div>
           <div id="authModalMsg" class="alert-warn hidden"></div>
         </div>
 
@@ -1353,7 +1356,7 @@
 
       document.getElementById('modalGoogleBtn').addEventListener('click', async () => {
         try {
-          await Bridge.signInWithGoogle(true);
+          await Bridge.signInWithGoogle(false);
         } catch (err) {
           showAuthErr(err.message || 'Chưa bật Google OAuth trên Supabase hoặc redirect URL chưa được thêm.');
         }
