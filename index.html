@@ -3,69 +3,151 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Quản Lý Học TOEIC 4 Kỹ Năng (0–850+) — Cô Mai Phương</title>
+  <title>GreenTOEIC — Quản Lý Học TOEIC 4 Kỹ Năng (0–850+)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2316A34A'/%3E%3Cpath d='M32 48V28m0 0c0-9 7-15 16-15 0 9-6 15-16 15zm0 4c0-7-6-12-14-12 0 7 5 12 14 12z' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
   <div class="app-shell">
-    <!-- Mobile Header -->
-    <header class="mobile-topbar">
-      <button id="menuToggle" class="icon-btn" aria-label="Mở menu">☰</button>
-      <div class="mobile-title">TOEIC 4 Kỹ Năng (0–850+)</div>
-      <button id="themeToggleMobile" class="icon-btn" aria-label="Đổi giao diện">🌓</button>
-    </header>
+    <!-- Left Sidebar (GreenLearn Educational Cockpit Style) -->
+    <aside id="sidebar" class="sidebar" aria-label="Thanh điều hướng chính">
+      <div class="sidebar-top">
+        <!-- Brand Header -->
+        <button id="brandHomeBtn" class="brand-row" type="button" title="Về trang chủ GreenTOEIC">
+          <span class="brand-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7 20h10" />
+              <path d="M10 20c5.5-2.5.8-6.4 3-10" />
+              <path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z" />
+              <path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z" />
+            </svg>
+          </span>
+          <span class="brand-wordmark">
+            <span class="brand-green">Green</span><span class="brand-dark">TOEIC</span>
+          </span>
+          <span class="brand-pill">0–850+</span>
+        </button>
 
-    <!-- Sidebar -->
-    <aside id="sidebar" class="sidebar">
-      <div class="sidebar-brand">
-        <div class="brand-badge">TOEIC 0–850+</div>
-        <h1>Lộ Trình Cô Mai Phương</h1>
-        <p class="brand-sub">Quản lý tiến độ 4 kỹ năng &amp; kho đề</p>
+        <!-- Sidebar Quick Search -->
+        <div class="sidebar-search">
+          <svg class="search-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+          <input id="sidebarSearchInput" type="search" placeholder="Tìm nhanh bài học, Part..." />
+        </div>
+
+        <!-- Navigation List -->
+        <nav id="navList" class="nav-list"></nav>
       </div>
 
-      <div class="overall-card">
-        <div class="overall-row">
-          <span>Tiến độ tổng</span>
-          <strong id="overallPercent">0%</strong>
+      <!-- Sidebar Bottom: Mầm Xanh Streak + Google/Supabase Account -->
+      <div class="sidebar-bottom">
+        <div id="petWidget" class="pet-widget" role="button" tabindex="0" title="Bấm để điểm danh chuỗi ngày học hôm nay">
+          <div class="pet-avatar" id="petEmoji">🌱</div>
+          <div class="pet-info">
+            <div class="pet-top">
+              <span class="pet-name" id="petStageName">Mầm Xanh TOEIC</span>
+              <span class="pet-level" id="petLevelBadge">Cấp 1</span>
+            </div>
+            <div class="pet-sub" id="petStreakText">Sẵn sàng chuỗi mới • Bấm điểm danh</div>
+          </div>
         </div>
-        <div class="progress-track">
-          <div id="overallBar" class="progress-fill" style="width: 0%"></div>
-        </div>
-        <div class="overall-meta">
-          <span id="overallCount">0 / 0 bài</span>
-          <span id="overallStarCount">★ 0 cần ôn</span>
-        </div>
-      </div>
 
-      <nav class="nav-list" id="navList" aria-label="Danh mục khóa học">
-        <!-- Populated by JS -->
-      </nav>
-
-      <div class="sidebar-footer">
-        <div class="footer-actions">
-          <button id="themeToggle" class="btn btn-ghost btn-sm" title="Chuyển chế độ Sáng / Tối">🌓 Giao diện</button>
-          <button id="exportBtn" class="btn btn-ghost btn-sm" title="Xuất dữ liệu tiến độ JSON">⬇ Sao lưu</button>
-          <label class="btn btn-ghost btn-sm file-label" title="Khôi phục tiến độ từ file JSON">
-            ⬆ Khôi phục
-            <input type="file" id="importInput" accept="application/json" hidden />
-          </label>
+        <div id="sidebarAuthCard" class="auth-mini-card">
+          <!-- Populated by JS -->
         </div>
-        <a id="sourceSheetLink" class="source-link" href="#" target="_blank" rel="noopener noreferrer">
-          ↗ Mở Google Sheets gốc
-        </a>
       </div>
     </aside>
 
     <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
 
-    <!-- Main Content -->
-    <main class="main-content">
-      <div id="viewContainer"></div>
-    </main>
+    <!-- Main Column -->
+    <div class="main-column">
+      <!-- Sticky Top Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menuToggle" class="icon-btn mobile-only" aria-label="Mở menu">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="4" x2="20" y1="12" y2="12" />
+              <line x1="4" x2="20" y1="6" y2="6" />
+              <line x1="4" x2="20" y1="18" y2="18" />
+            </svg>
+          </button>
+          <div id="breadcrumb" class="breadcrumb">
+            <span class="crumb-root">GreenTOEIC</span>
+            <span class="crumb-sep">›</span>
+            <span class="crumb-current">Trang chủ</span>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button id="openSheetsModalBtn" class="btn btn-soft-green btn-sm" title="Kết nối & đồng bộ trực tiếp Google Trang tính">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="18" height="18" x="3" y="3" rx="2" />
+              <path d="M3 9h18" />
+              <path d="M3 15h18" />
+              <path d="M9 3v18" />
+            </svg>
+            <span class="hide-xs">Google Sheets</span>
+          </button>
+
+          <button id="openAuthModalBtn" class="btn btn-outline btn-sm" title="Đăng nhập Google & Đồng bộ Supabase Cloud">
+            <span id="topCloudStatusDot" class="status-dot offline"></span>
+            <span id="topAuthLabel">Kết nối Google / Supabase</span>
+          </button>
+
+          <button id="exportBtn" class="icon-btn" title="Sao lưu tiến độ JSON">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" x2="12" y1="15" y2="3" />
+            </svg>
+          </button>
+
+          <label class="icon-btn file-label" title="Khôi phục tiến độ từ file JSON">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" x2="12" y1="3" y2="15" />
+            </svg>
+            <input type="file" id="importInput" accept="application/json" hidden />
+          </label>
+
+          <button id="themeToggle" class="icon-btn" title="Chuyển chế độ Sáng / Tối" aria-label="Đổi giao diện">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Workspace -->
+      <main class="main-content">
+        <div id="viewContainer"></div>
+      </main>
+    </div>
   </div>
+
+  <!-- Mobile Bottom Navigation (GreenLearn Mobile Ergonomics) -->
+  <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Điều hướng nhanh trên điện thoại">
+    <button class="mb-nav-btn active" data-mb-view="dashboard">
+      <span>🏠</span><span>Trang chủ</span>
+    </button>
+    <button class="mb-nav-btn" data-mb-view="roadmap">
+      <span>🎯</span><span>Lộ trình</span>
+    </button>
+    <button class="mb-nav-btn" data-mb-view="nghe-doc">
+      <span>🎧</span><span>Nghe-Đọc</span>
+    </button>
+    <button class="mb-nav-btn" id="mbSheetsBtn">
+      <span>📊</span><span>Sheets</span>
+    </button>
+  </nav>
 
   <!-- Note Modal -->
   <div id="noteModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="noteModalTitle">
@@ -75,13 +157,47 @@
         <button id="closeNoteModal" class="icon-btn" aria-label="Đóng">✕</button>
       </div>
       <p id="noteLessonName" class="modal-subtitle"></p>
-      <textarea id="noteTextarea" rows="5" placeholder="Ví dụ: Đúng 25/30 câu, cần ôn lại phần thì hiện tại hoàn thành..."></textarea>
+      <textarea id="noteTextarea" rows="5" placeholder="Ví dụ: Đúng 25/30 câu, cần ôn lại thì hiện tại hoàn thành..."></textarea>
       <div class="modal-actions">
         <button id="deleteNoteBtn" class="btn btn-danger-ghost">Xóa ghi chú</button>
         <div class="modal-actions-right">
-          <button id="cancelNoteBtn" class="btn btn-ghost">Hủy</button>
+          <button id="cancelNoteBtn" class="btn btn-outline">Hủy</button>
           <button id="saveNoteBtn" class="btn btn-primary">Lưu ghi chú</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Google & Supabase Auth / Sync Modal -->
+  <div id="authModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <span class="badge-green">Supabase Cloud &amp; Google OAuth</span>
+          <h3 id="authModalTitle" style="margin-top:6px;">Liên kết Tài khoản Google &amp; Supabase</h3>
+        </div>
+        <button id="closeAuthModal" class="icon-btn" aria-label="Đóng">✕</button>
+      </div>
+
+      <div id="authModalBody" class="modal-body">
+        <!-- Populated by JS -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Google Sheets Sync & Direct Link Modal -->
+  <div id="sheetsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="sheetsModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <span class="badge-green">Google Sheets Bridge</span>
+          <h3 id="sheetsModalTitle" style="margin-top:6px;">Liên kết trực tiếp Google Trang tính</h3>
+        </div>
+        <button id="closeSheetsModal" class="icon-btn" aria-label="Đóng">✕</button>
+      </div>
+
+      <div id="sheetsModalBody" class="modal-body">
+        <!-- Populated by JS -->
       </div>
     </div>
   </div>
@@ -89,6 +205,7 @@
   <div id="toast" class="toast hidden"></div>
 
   <script src="data.js"></script>
+  <script src="supabase-sheets.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -1,5 +1,8 @@
 (() => {
-  const DATA = window.TOEIC_DATA;
+  const Bridge = window.GreenCloudBridge;
+  const BASE_DATA = window.TOEIC_DATA;
+  let DATA = Bridge.loadCustomSheetData() || BASE_DATA;
+
   const STORAGE_KEY = 'toeic_4skills_progress_v1';
 
   const defaultState = () => ({
@@ -10,6 +13,8 @@
     targetScore: 850,
     theme: 'light',
     collapsed: {},
+    streak: { days: 0, lastDate: null },
+    sheetUrl: DATA.sourceUrl || '',
   });
 
   function loadState() {
@@ -17,31 +22,51 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaultState();
       const parsed = JSON.parse(raw);
-      return { ...defaultState(), ...parsed };
+      return {
+        ...defaultState(),
+        ...parsed,
+        streak: { ...defaultState().streak, ...(parsed.streak || {}) },
+      };
     } catch {
       return defaultState();
     }
   }
 
   let state = loadState();
+  let authState = {
+    user: null,
+    session: null,
+    syncStatus: 'local', // 'local' | 'syncing' | 'synced' | 'error'
+    syncMessage: '',
+    lastSyncedAt: null,
+  };
 
-  function saveState() {
+  let syncTimer = null;
+
+  function saveState(skipCloud = false) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (err) {
       console.error('Failed to save state:', err);
     }
+    if (!skipCloud && authState.user) {
+      clearTimeout(syncTimer);
+      authState.syncStatus = 'syncing';
+      updateCloudIndicators();
+      syncTimer = setTimeout(() => syncUpNow(true), 900);
+    }
   }
 
   let ui = {
-    activeView: 'dashboard', // 'dashboard' | tab.id
+    activeView: 'dashboard', // 'dashboard' | 'roadmap' | tab.id
     search: '',
-    statusFilter: 'all', // 'all' | 'todo' | 'done' | 'starred'
-    kindFilter: 'all', // 'all' | 'exam' | 'lecture' | 'audio' | 'online' | 'answer' | 'doc'
+    statusFilter: 'all',
+    kindFilter: 'all',
     editingLessonId: null,
+    authMode: 'signin', // 'signin' | 'signup'
   };
 
-  // Helpers
+  // ================= HELPERS =================
   function escapeHtml(str) {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
@@ -77,10 +102,45 @@
     el.textContent = msg;
     el.classList.remove('hidden');
     clearTimeout(showToast._timer);
-    showToast._timer = setTimeout(() => el.classList.add('hidden'), 2600);
+    showToast._timer = setTimeout(() => el.classList.add('hidden'), 2800);
   }
 
-  // Stats helpers
+  function todayKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function yesterdayKey() {
+    const d = new Date(Date.now() - 86400000);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function getPetStage(days) {
+    if (days >= 30) return { emoji: '🏆', name: 'Cổ thụ 850+', level: 5 };
+    if (days >= 14) return { emoji: '🌳', name: 'Cây tri thức', level: 4 };
+    if (days >= 7) return { emoji: '🪴', name: 'Cây xanh vững', level: 3 };
+    if (days >= 2) return { emoji: '🌿', name: 'Chồi xanh', level: 2 };
+    return { emoji: '🌱', name: 'Mầm Xanh TOEIC', level: 1 };
+  }
+
+  function checkInToday() {
+    const today = todayKey();
+    if (state.streak.lastDate === today) {
+      showToast(`Bạn đã điểm danh hôm nay rồi! Chuỗi hiện tại: ${state.streak.days} ngày.`);
+      return;
+    }
+    if (state.streak.lastDate === yesterdayKey()) {
+      state.streak.days = (state.streak.days || 0) + 1;
+    } else {
+      state.streak.days = 1;
+    }
+    state.streak.lastDate = today;
+    saveState();
+    renderAll();
+    showToast(`Điểm danh thành công! Chuỗi học tập: ${state.streak.days} ngày 🌱`);
+  }
+
+  // ================= STATS =================
   function getAllLessons() {
     const list = [];
     for (const tab of DATA.tabs) {
@@ -127,7 +187,16 @@
     return { total, done, starred, links, pct };
   }
 
-  // Theme
+  function getCurrentSheetId() {
+    return Bridge.extractSpreadsheetId(state.sheetUrl || DATA.sourceUrl) || DATA.spreadsheetId || '';
+  }
+
+  function getTabSheetUrl(tab) {
+    const sid = getCurrentSheetId();
+    return Bridge.buildSheetUrl(sid, tab.gid);
+  }
+
+  // ================= THEME =================
   function applyTheme() {
     document.documentElement.setAttribute('data-theme', state.theme || 'light');
   }
@@ -138,29 +207,189 @@
     applyTheme();
   }
 
-  // Sidebar & overall UI
-  function renderSidebar() {
-    const overall = getOverallStats();
-    document.getElementById('overallPercent').textContent = `${overall.pct}%`;
-    document.getElementById('overallBar').style.width = `${overall.pct}%`;
-    document.getElementById('overallCount').textContent = `${overall.done} / ${overall.total} bài`;
-    document.getElementById('overallStarCount').textContent = `★ ${overall.starred} cần ôn`;
-    document.getElementById('sourceSheetLink').href = DATA.sourceUrl;
+  // ================= CLOUD SYNC =================
+  function updateCloudIndicators() {
+    const dot = document.getElementById('topCloudStatusDot');
+    const lbl = document.getElementById('topAuthLabel');
+    if (authState.user) {
+      dot.className = 'status-dot online';
+      if (authState.syncStatus === 'syncing') {
+        lbl.textContent = 'Đang đồng bộ...';
+      } else {
+        const displayName =
+          authState.user.user_metadata?.full_name ||
+          authState.user.user_metadata?.display_name ||
+          authState.user.email?.split('@')[0] ||
+          'Đã đăng nhập';
+        lbl.textContent = displayName;
+      }
+    } else {
+      dot.className = 'status-dot offline';
+      lbl.textContent = 'Kết nối Google / Supabase';
+    }
+    renderSidebarAuthCard();
+  }
 
+  async function syncUpNow(silent = false) {
+    if (!authState.user) return;
+    try {
+      authState.syncStatus = 'syncing';
+      updateCloudIndicators();
+      const res = await Bridge.pushProgress(authState.user, state, state.sheetUrl || DATA.sourceUrl);
+      authState.syncStatus = 'synced';
+      authState.lastSyncedAt = res.updatedAt;
+      authState.syncMessage =
+        res.mode === 'table'
+          ? 'Đã đồng bộ lên bảng toeic_user_state (Supabase).'
+          : 'Đã đồng bộ lên tài khoản Supabase Cloud.';
+      updateCloudIndicators();
+      if (!silent) showToast('Đã đồng bộ tiến độ lên Supabase Cloud!');
+    } catch (err) {
+      authState.syncStatus = 'error';
+      authState.syncMessage = err.message || 'Lỗi đồng bộ Cloud';
+      updateCloudIndicators();
+      if (!silent) showToast(`Lỗi đồng bộ: ${authState.syncMessage}`);
+    }
+  }
+
+  async function syncDownAndMerge(user, silent = true) {
+    try {
+      const cloud = await Bridge.pullProgress(user);
+      if (cloud && cloud.state) {
+        const cs = cloud.state;
+        state.completed = { ...(cs.completed || {}), ...state.completed };
+        state.starred = { ...(cs.starred || {}), ...state.starred };
+        state.notes = { ...(cs.notes || {}), ...state.notes };
+        if (Array.isArray(cs.scores) && cs.scores.length) {
+          const existingIds = new Set(state.scores.map((x) => x.id));
+          for (const sc of cs.scores) {
+            if (!existingIds.has(sc.id)) state.scores.push(sc);
+          }
+        }
+        if (cs.targetScore) state.targetScore = cs.targetScore;
+        if (cs.streak && (cs.streak.days || 0) > (state.streak.days || 0)) {
+          state.streak = cs.streak;
+        }
+        if (cloud.sheetUrl) state.sheetUrl = cloud.sheetUrl;
+        saveState(true);
+        authState.syncStatus = 'synced';
+        authState.lastSyncedAt = cloud.updatedAt;
+        renderAll();
+        if (!silent) showToast('Đã tải và gộp dữ liệu từ Supabase Cloud!');
+      } else {
+        await syncUpNow(true);
+      }
+    } catch (err) {
+      console.warn('Cloud pull warning:', err);
+    }
+  }
+
+  // ================= SIDEBAR, TOPBAR & PET =================
+  function renderPetWidget() {
+    const days = state.streak?.days || 0;
+    const stage = getPetStage(days);
+    const checkedToday = state.streak?.lastDate === todayKey();
+    document.getElementById('petEmoji').textContent = stage.emoji;
+    document.getElementById('petStageName').textContent = stage.name;
+    document.getElementById('petLevelBadge').textContent = `Cấp ${stage.level}`;
+    document.getElementById('petStreakText').textContent =
+      days > 0
+        ? `Chuỗi ${days} ngày • ${checkedToday ? 'Đã điểm danh' : 'Bấm điểm danh'}`
+        : 'Sẵn sàng chuỗi mới • Bấm điểm danh';
+  }
+
+  function renderSidebarAuthCard() {
+    const el = document.getElementById('sidebarAuthCard');
+    if (!el) return;
+    if (authState.user) {
+      const meta = authState.user.user_metadata || {};
+      const name = meta.full_name || meta.display_name || authState.user.email || 'Người học';
+      const avatar = meta.avatar_url || meta.picture || '';
+      const initial = String(name).trim().charAt(0).toUpperCase() || 'G';
+      const avatarHtml = avatar
+        ? `<img class="avatar-img" src="${escapeHtml(avatar)}" alt="${escapeHtml(name)}" width="32" height="32" />`
+        : `<span class="avatar-fallback">${escapeHtml(initial)}</span>`;
+      const syncText =
+        authState.syncStatus === 'syncing'
+          ? 'Đang đồng bộ...'
+          : authState.syncStatus === 'error'
+          ? 'Lỗi đồng bộ'
+          : '🟢 Đã kết nối Cloud';
+
+      el.innerHTML = `
+        <div class="auth-user-row">
+          ${avatarHtml}
+          <div class="auth-user-meta">
+            <div class="auth-user-name">${escapeHtml(name)}</div>
+            <div class="auth-user-sub">${syncText}</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-soft-green btn-sm" style="flex:1;" id="sideSyncNowBtn">☁️ Đồng bộ</button>
+          <button class="btn btn-outline btn-sm" id="sideAccountBtn">Quản lý</button>
+        </div>
+      `;
+      document.getElementById('sideSyncNowBtn').addEventListener('click', () => syncUpNow(false));
+      document.getElementById('sideAccountBtn').addEventListener('click', openAuthModal);
+    } else {
+      el.innerHTML = `
+        <div class="auth-user-sub">Đăng nhập Google để đồng bộ tiến độ Supabase &amp; đọc Google Sheets trực tiếp</div>
+        <button class="btn btn-google btn-sm" id="sideGoogleLoginBtn">
+          <svg width="15" height="15" viewBox="0 0 24 24">
+            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+            <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
+            <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
+          </svg>
+          <span>Tiếp tục với Google</span>
+        </button>
+      `;
+      document.getElementById('sideGoogleLoginBtn').addEventListener('click', openAuthModal);
+    }
+  }
+
+  function renderBreadcrumb() {
+    const bc = document.getElementById('breadcrumb');
+    let label = 'Trang chủ';
+    if (ui.activeView === 'roadmap') label = 'Lộ trình 0 → 850+';
+    else if (ui.activeView !== 'dashboard') {
+      const tab = DATA.tabs.find((t) => t.id === ui.activeView);
+      if (tab) label = tab.name;
+    }
+    bc.innerHTML = `
+      <span class="crumb-root">GreenTOEIC</span>
+      <span class="crumb-sep">›</span>
+      <span class="crumb-current">${escapeHtml(label)}</span>
+    `;
+  }
+
+  function syncMobileBottomNav() {
+    document.querySelectorAll('[data-mb-view]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mbView === ui.activeView);
+    });
+  }
+
+  function renderSidebar() {
     const nav = document.getElementById('navList');
     let html = `
       <button class="nav-item ${ui.activeView === 'dashboard' ? 'active' : ''}" data-view="dashboard">
         <div class="nav-item-top">
-          <span>📊 Tổng quan</span>
+          <span class="nav-label-left">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+            <span>Trang chủ</span>
+          </span>
         </div>
       </button>
       <button class="nav-item ${ui.activeView === 'roadmap' ? 'active' : ''}" data-view="roadmap">
         <div class="nav-item-top">
-          <span>🎯 Lộ trình của tôi</span>
-          <span class="nav-count">0 → 850+</span>
+          <span class="nav-label-left">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+            <span>Lộ trình của tôi</span>
+          </span>
+          <span class="nav-count">0→850+</span>
         </div>
       </button>
-      <div class="nav-section-label">Các khóa học (${DATA.tabs.length} tab)</div>
+      <div class="nav-section-label">Các tab khóa học (${DATA.tabs.length})</div>
     `;
 
     for (const tab of DATA.tabs) {
@@ -169,7 +398,10 @@
       html += `
         <button class="nav-item ${isActive ? 'active' : ''}" data-view="${escapeHtml(tab.id)}">
           <div class="nav-item-top">
-            <span>${escapeHtml(tab.shortName)}</span>
+            <span class="nav-label-left">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+              <span>${escapeHtml(tab.shortName)}</span>
+            </span>
             <span class="nav-count">${s.done}/${s.total}</span>
           </div>
           <div class="progress-track sm">
@@ -191,35 +423,39 @@
         window.scrollTo({ top: 0, behavior: 'smooth' });
       });
     });
+
+    renderPetWidget();
+    renderSidebarAuthCard();
   }
 
-  // Dashboard View
+  // ================= DASHBOARD VIEW =================
   function renderDashboard() {
     const overall = getOverallStats();
     const noteCount = Object.values(state.notes).filter((v) => v && v.trim()).length;
     const bestScore = state.scores.reduce((max, s) => Math.max(max, Number(s.listening) + Number(s.reading)), 0);
-
     const starredItems = getAllLessons().filter((item) => state.starred[item.lesson.id]);
+    const sheetUrl = state.sheetUrl || DATA.sourceUrl;
 
     const cardsHtml = DATA.tabs
       .map((tab) => {
         const s = getTabStats(tab);
+        const tabSheetLink = getTabSheetUrl(tab);
         return `
           <div class="course-card" data-open-tab="${escapeHtml(tab.id)}">
             <div class="course-card-head">
               <div>
-                <span class="level-pill">${escapeHtml(tab.level)}</span>
+                <span class="badge-green">${escapeHtml(tab.level)}</span>
                 <h3>${escapeHtml(tab.name)}</h3>
               </div>
-              <strong>${s.pct}%</strong>
+              <strong style="color:var(--accent);">${s.pct}%</strong>
             </div>
             <p>${escapeHtml(tab.description)}</p>
             <div class="progress-track sm">
               <div class="progress-fill" style="width:${s.pct}%"></div>
             </div>
             <div class="course-card-foot">
-              <span>${s.done} / ${s.total} bài học</span>
-              <span>${s.links} tài nguyên</span>
+              <span>${s.done} / ${s.total} bài • ${s.links} link</span>
+              <a class="btn btn-outline btn-sm" href="${escapeHtml(tabSheetLink)}" target="_blank" rel="noopener noreferrer" data-stop-prop="1">↗ Trang tính</a>
             </div>
           </div>
         `;
@@ -246,7 +482,7 @@
             `;
           })
           .join('')
-      : `<div class="empty-state">Chưa có điểm thi thử nào. Hãy làm đề trong tab <strong>Luyện đề New Format</strong> và lưu điểm tại đây!</div>`;
+      : `<div class="empty-state">Chưa có điểm thi thử nào. Làm đề ở tab <strong>Luyện đề New Format</strong> và lưu điểm tại đây!</div>`;
 
     const reviewHtml = starredItems.length
       ? starredItems
@@ -262,22 +498,18 @@
           `
           )
           .join('')
-      : `<div class="empty-state">Bấm biểu tượng <strong>☆</strong> ở bất kỳ bài học nào để đưa vào danh sách cần ôn lại.</div>`;
+      : `<div class="empty-state">Bấm biểu tượng <strong>☆</strong> ở bất kỳ bài học nào để lưu vào danh sách cần ôn lại.</div>`;
 
     return `
-      <div class="page-header">
+      <div class="hero-banner">
         <div>
-          <span class="level-pill">Bảng điều khiển học tập</span>
+          <span class="badge-green">GreenTOEIC Cockpit • Kết nối Google &amp; Supabase</span>
           <h2>${escapeHtml(DATA.title)}</h2>
-          <p class="page-desc">Theo dõi tiến độ cá nhân (lưu tự động trên trình duyệt), đánh dấu bài cần ôn và ghi nhận điểm thi thử.</p>
+          <p class="page-desc">Quản lý tiến độ 4 kỹ năng, đồng bộ Cloud qua Google/Supabase và liên kết trực tiếp từng tab Google Trang tính.</p>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <label for="targetSelect" style="font-size:0.84rem;color:var(--text-muted);font-weight:600;">Mục tiêu:</label>
-          <select id="targetSelect" class="input" style="width:auto;">
-            ${[450, 550, 650, 750, 850, 900]
-              .map((v) => `<option value="${v}" ${Number(state.targetScore) === v ? 'selected' : ''}>${v}+ điểm</option>`)
-              .join('')}
-          </select>
+        <div class="hero-actions">
+          <button class="btn btn-primary" id="heroGoRoadmapBtn">🎯 Mở lộ trình 0→850+</button>
+          <a class="btn btn-outline" href="${escapeHtml(sheetUrl)}" target="_blank" rel="noopener noreferrer">📊 Mở Google Trang tính</a>
         </div>
       </div>
 
@@ -285,27 +517,35 @@
         <div class="stat-card">
           <div class="stat-label">Bài học đã hoàn thành</div>
           <div class="stat-value">${overall.done} / ${overall.total}</div>
+          <div class="progress-track sm" style="margin:6px 0;"><div class="progress-fill" style="width:${overall.pct}%"></div></div>
           <div class="stat-sub">Hoàn thành ${overall.pct}% toàn khóa</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">Tổng link tài liệu</div>
+          <div class="stat-label">Tài nguyên &amp; Google Sheets</div>
           <div class="stat-value">${overall.links}</div>
-          <div class="stat-sub">Đề thi, bài giảng, file nghe, đáp án</div>
+          <div class="stat-sub">Link bài giảng, file đề, audio, thi online</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">Đánh dấu &amp; Ghi chú</div>
+          <div class="stat-label">Cần ôn &amp; Ghi chú</div>
           <div class="stat-value">★ ${overall.starred} / 📝 ${noteCount}</div>
-          <div class="stat-sub">Bài cần ôn lại &amp; ghi chú cá nhân</div>
+          <div class="stat-sub">Chuỗi học tập: ${state.streak?.days || 0} ngày</div>
         </div>
         <div class="stat-card">
           <div class="stat-label">Điểm thi thử cao nhất</div>
-          <div class="stat-value">${bestScore ? `${bestScore}` : '—'} <span style="font-size:0.9rem;color:var(--text-muted);font-weight:500;">/ ${state.targetScore}</span></div>
-          <div class="stat-sub">${state.scores.length} lần thi thử đã lưu</div>
+          <div class="stat-value">${bestScore ? `${bestScore}` : '—'} <span style="font-size:0.88rem;color:var(--text-muted);font-weight:600;">/ ${state.targetScore}</span></div>
+          <div style="margin-top:6px;">
+            <select id="targetSelect" class="input" style="padding:4px 8px;font-size:0.78rem;">
+              ${[450, 550, 650, 750, 850, 900]
+                .map((v) => `<option value="${v}" ${Number(state.targetScore) === v ? 'selected' : ''}>Mục tiêu: ${v}+ điểm</option>`)
+                .join('')}
+            </select>
+          </div>
         </div>
       </div>
 
       <div class="section-heading">
-        <span>📚 Lộ trình 7 khóa học trong bảng tính</span>
+        <span>📚 Các khóa học liên kết từ Google Trang tính (${DATA.tabs.length} tab)</span>
+        <button class="btn btn-soft-green btn-sm" id="dashSheetsBtn">🔄 Đồng bộ Google Sheets</button>
       </div>
       <div class="course-grid">${cardsHtml}</div>
 
@@ -314,8 +554,8 @@
           <h3>📈 Nhật ký điểm thi thử (Listening + Reading)</h3>
           <form id="scoreForm" class="score-form">
             <input id="scoreName" class="input" type="text" placeholder="Tên đề (VD: ETS 2025 - Đề 01)" required />
-            <input id="scoreListening" class="input" type="number" min="5" max="495" step="5" placeholder="Nghe (5–495)" required />
-            <input id="scoreReading" class="input" type="number" min="5" max="495" step="5" placeholder="Đọc (5–495)" required />
+            <input id="scoreListening" class="input" type="number" min="5" max="495" step="5" placeholder="Nghe" required />
+            <input id="scoreReading" class="input" type="number" min="5" max="495" step="5" placeholder="Đọc" required />
             <button class="btn btn-primary" type="submit">Lưu</button>
           </form>
           <div class="score-list">${scoresHtml}</div>
@@ -329,191 +569,7 @@
     `;
   }
 
-  // Course Tab View
-  function lessonMatchesFilters(lesson) {
-    const isDone = !!state.completed[lesson.id];
-    const isStarred = !!state.starred[lesson.id];
-    if (ui.statusFilter === 'done' && !isDone) return false;
-    if (ui.statusFilter === 'todo' && isDone) return false;
-    if (ui.statusFilter === 'starred' && !isStarred) return false;
-
-    if (ui.kindFilter !== 'all') {
-      const hasKind = lesson.links.some((l) => l.kind === ui.kindFilter);
-      if (!hasKind) return false;
-    }
-
-    if (ui.search.trim()) {
-      const q = normalizeVi(ui.search.trim());
-      const hay = normalizeVi(
-        `${lesson.stt} ${lesson.title} ${state.notes[lesson.id] || ''} ${lesson.links.map((l) => l.label).join(' ')}`
-      );
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  }
-
-  function renderTabView(tab) {
-    const s = getTabStats(tab);
-    const headerLinksHtml = tab.headerLinks
-      .map(
-        (l) =>
-          `<a class="btn btn-ghost btn-sm" href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer">${getKindIcon(l.kind)} ${escapeHtml(l.label)}</a>`
-      )
-      .join('');
-
-    const notesHtml = tab.notes.length
-      ? `<div class="notice-banner">${tab.notes.map((n) => `<div>• ${escapeHtml(n)}</div>`).join('')}</div>`
-      : '';
-
-    let visibleCount = 0;
-    const sectionsHtml = tab.sections
-      .map((sec) => {
-        const filteredLessons = sec.lessons.filter(lessonMatchesFilters);
-        const secDone = sec.lessons.filter((l) => state.completed[l.id]).length;
-        const secTotal = sec.lessons.length;
-
-        // If filters are active and section has 0 matching lessons (and no matching resources), hide section
-        const hasSearchOrFilter = ui.search.trim() || ui.statusFilter !== 'all' || ui.kindFilter !== 'all';
-        if (hasSearchOrFilter && filteredLessons.length === 0) {
-          return '';
-        }
-        visibleCount += filteredLessons.length;
-
-        const isCollapsed = !!state.collapsed[sec.id] && !ui.search.trim();
-        const resHtml = sec.resources.length
-          ? `<div class="section-resources">
-              <strong>Tài nguyên phần này:</strong>
-              ${sec.resources
-                .map(
-                  (r) =>
-                    `<a class="link-pill link-${escapeHtml(r.kind)}" href="${escapeHtml(r.url)}" target="_blank" rel="noopener noreferrer">${getKindIcon(r.kind)} ${escapeHtml(r.label)}</a>`
-                )
-                .join('')}
-            </div>`
-          : '';
-
-        const lessonsHtml = filteredLessons
-          .map((l) => {
-            const done = !!state.completed[l.id];
-            const starred = !!state.starred[l.id];
-            const note = (state.notes[l.id] || '').trim();
-            const linksHtml = l.links
-              .map(
-                (lk) =>
-                  `<a class="link-pill link-${escapeHtml(lk.kind)}" href="${escapeHtml(lk.url)}" target="_blank" rel="noopener noreferrer">${getKindIcon(lk.kind)} ${escapeHtml(lk.label)}</a>`
-              )
-              .join('');
-            return `
-              <div class="lesson-row ${done ? 'completed' : ''}" id="row-${escapeHtml(l.id)}">
-                <input class="lesson-check" type="checkbox" data-toggle-done="${escapeHtml(l.id)}" ${done ? 'checked' : ''} aria-label="Đánh dấu hoàn thành" />
-                <div class="lesson-main">
-                  <div class="lesson-title-line">
-                    <span class="lesson-stt">#${escapeHtml(l.stt)}</span>
-                    <span class="lesson-title">${escapeHtml(l.title)}</span>
-                  </div>
-                  ${note ? `<div class="lesson-note-preview">📝 ${escapeHtml(note)}</div>` : ''}
-                  ${linksHtml ? `<div class="lesson-links">${linksHtml}</div>` : ''}
-                </div>
-                <div class="lesson-actions">
-                  <button class="act-btn ${starred ? 'starred' : ''}" data-toggle-star="${escapeHtml(l.id)}" title="Đánh dấu cần ôn lại">
-                    ${starred ? '★' : '☆'}
-                  </button>
-                  <button class="act-btn ${note ? 'has-note' : ''}" data-edit-note="${escapeHtml(l.id)}" data-lesson-title="${escapeHtml(l.title)}" title="Ghi chú bài học">
-                    📝
-                  </button>
-                </div>
-              </div>
-            `;
-          })
-          .join('');
-
-        return `
-          <section class="section-card ${isCollapsed ? 'collapsed' : ''}" data-sec-card="${escapeHtml(sec.id)}">
-            <div class="section-header" data-toggle-sec="${escapeHtml(sec.id)}">
-              <div class="section-title-wrap">
-                <span class="chevron">▼</span>
-                <span>${escapeHtml(sec.title)}</span>
-              </div>
-              <div class="section-meta">
-                <span class="sec-badge ${secTotal > 0 && secDone === secTotal ? 'done' : ''}">${secDone} / ${secTotal}</span>
-                ${
-                  secTotal > 0
-                    ? `<button class="btn btn-sm btn-ghost" data-bulk-sec="${escapeHtml(sec.id)}" title="${secDone === secTotal ? 'Bỏ đánh dấu phần này' : 'Đánh dấu xong cả phần'}">
-                        ${secDone === secTotal ? '↺ Bỏ xong' : '✓ Xong phần'}
-                      </button>`
-                    : ''
-                }
-              </div>
-            </div>
-            <div class="section-body">
-              ${resHtml}
-              <div class="lesson-list">${lessonsHtml || '<div class="empty-state">Không có bài học nào trong mục này.</div>'}</div>
-            </div>
-          </section>
-        `;
-      })
-      .join('');
-
-    return `
-      <div class="page-header">
-        <div>
-          <span class="level-pill">${escapeHtml(tab.level)}</span>
-          <h2>${escapeHtml(tab.name)}</h2>
-          <p class="page-desc">${escapeHtml(tab.description)} — Hoàn thành <strong>${s.done}/${s.total}</strong> bài (${s.pct}%).</p>
-        </div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;">
-          ${headerLinksHtml}
-        </div>
-      </div>
-
-      ${notesHtml}
-
-      <div class="toolbar">
-        <div class="toolbar-top">
-          <div class="search-wrap">
-            <input id="searchInput" class="input" type="search" placeholder="Tìm bài học, Part, chủ đề, ghi chú... (vd: Part 5, quá khứ, ETS 2026)" value="${escapeHtml(ui.search)}" />
-          </div>
-          <button id="expandAllBtn" class="btn btn-ghost btn-sm">Mở hết</button>
-          <button id="collapseAllBtn" class="btn btn-ghost btn-sm">Thu gọn</button>
-        </div>
-        <div class="toolbar-filters">
-          <div class="pill-group">
-            ${[
-              ['all', 'Tất cả'],
-              ['todo', 'Chưa học'],
-              ['done', 'Đã xong'],
-              ['starred', '★ Cần ôn'],
-            ]
-              .map(
-                ([k, lbl]) =>
-                  `<button class="filter-pill ${ui.statusFilter === k ? 'active' : ''}" data-status-filter="${k}">${lbl}</button>`
-              )
-              .join('')}
-          </div>
-          <div class="pill-group">
-            ${[
-              ['all', 'Mọi tài nguyên'],
-              ['exam', '📄 Đề'],
-              ['lecture', '🎬 Bài giảng'],
-              ['audio', '🎧 File nghe'],
-              ['online', '🌐 Thi online'],
-              ['answer', '✅ Đáp án'],
-            ]
-              .map(
-                ([k, lbl]) =>
-                  `<button class="filter-pill ${ui.kindFilter === k ? 'active' : ''}" data-kind-filter="${k}">${lbl}</button>`
-              )
-              .join('')}
-          </div>
-        </div>
-      </div>
-
-      <div id="sectionsContainer">
-        ${sectionsHtml || `<div class="panel empty-state">Không tìm thấy bài học nào khớp bộ lọc (${visibleCount} kết quả).</div>`}
-      </div>
-    `;
-  }
-
+  // ================= ROADMAP VIEW =================
   const ROADMAP_PHASES = [
     {
       id: 'phase-1',
@@ -619,7 +675,7 @@
       badge: 'Giai đoạn 4 • Tuần 23–26+',
       title: 'Luyện đề thực chiến & Bứt phá 750–850+',
       desc: 'Chia 1 đề Full Test (120p) thành 4 buổi 35–45p trong tuần (Nghe → Chữa Nghe → Đọc 1 → Đọc 2 + Chữa), cuối tuần làm Full Test để rèn sức bền.',
-      tip: 'Mẹo: Mỗi lần làm xong 1 đề, lưu ngay điểm Listening + Reading vào "Nhật ký điểm thi thử" ở tab Tổng quan để theo dõi độ tiến bộ.',
+      tip: 'Mẹo: Mỗi lần làm xong 1 đề, lưu ngay điểm Listening + Reading vào "Nhật ký điểm thi thử" ở Trang chủ để theo dõi độ tiến bộ.',
       steps: [
         {
           title: 'Khởi động: Đề New Format & Bộ đề 2023 (3–5 đề)',
@@ -646,9 +702,7 @@
   function getScopeStats(tabId, sectionIds) {
     const tab = DATA.tabs.find((t) => t.id === tabId);
     if (!tab) return { done: 0, total: 0, pct: 0 };
-    const secs = sectionIds
-      ? tab.sections.filter((s) => sectionIds.includes(s.id))
-      : tab.sections;
+    const secs = sectionIds ? tab.sections.filter((s) => sectionIds.includes(s.id)) : tab.sections;
     let total = 0;
     let done = 0;
     for (const s of secs) {
@@ -680,9 +734,7 @@
               </div>
               <div class="roadmap-step-actions">
                 <span class="sec-badge ${stats.total > 0 && stats.done === stats.total ? 'done' : ''}">${stats.done} / ${stats.total} (${stats.pct}%)</span>
-                <button class="btn btn-primary btn-sm" data-roadmap-tab="${escapeHtml(st.tabId)}" data-roadmap-sec="${escapeHtml(jumpSec)}">
-                  Học ngay →
-                </button>
+                <button class="btn btn-primary btn-sm" data-roadmap-tab="${escapeHtml(st.tabId)}" data-roadmap-sec="${escapeHtml(jumpSec)}">Học ngay →</button>
               </div>
             </div>
           `;
@@ -697,7 +749,7 @@
         <article class="phase-card">
           <div class="phase-head">
             <div>
-              <span class="phase-badge">${escapeHtml(phase.badge)}</span>
+              <span class="badge-green">${escapeHtml(phase.badge)}</span>
               <h3>${escapeHtml(phase.title)}</h3>
               <p class="page-desc">${escapeHtml(phase.desc)}</p>
             </div>
@@ -719,11 +771,11 @@
     return `
       <div class="page-header">
         <div>
-          <span class="level-pill">Lộ trình cá nhân hóa • ~26 tuần (6 tháng)</span>
+          <span class="badge-green">Lộ trình cá nhân hóa • ~26 tuần (6 tháng)</span>
           <h2>Mất gốc (&lt;350) → TOEIC Nghe - Đọc 650–850+</h2>
           <p class="page-desc">Thiết kế riêng cho quỹ thời gian <strong>30–45 phút/ngày</strong>. Tiến độ tự động đồng bộ từ các bài bạn đánh dấu.</p>
         </div>
-        <div class="stat-card" style="min-width:210px;padding:12px 16px;">
+        <div class="stat-card" style="min-width:220px;padding:12px 16px;">
           <div class="stat-label">Tiến độ theo lộ trình 2 kỹ năng</div>
           <div class="stat-value" style="font-size:1.25rem;">${doneAll} / ${totalAll} (${pctAll}%)</div>
           <div class="progress-track sm" style="margin-top:6px;">
@@ -760,30 +812,186 @@
     `;
   }
 
-  function bindRoadmapEvents() {
-    document.querySelectorAll('[data-roadmap-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const tabId = btn.dataset.roadmapTab;
-        const secId = btn.dataset.roadmapSec;
-        ui.activeView = tabId;
-        ui.statusFilter = 'all';
-        ui.kindFilter = 'all';
-        ui.search = '';
-        if (secId && state.collapsed[secId]) {
-          delete state.collapsed[secId];
-          saveState();
-        }
-        renderAll();
-        if (secId) {
-          setTimeout(() => {
-            const el = document.querySelector(`[data-sec-card="${secId}"]`);
-            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }, 60);
-        } else {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-      });
-    });
+  // ================= TAB VIEW =================
+  function lessonMatchesFilters(lesson) {
+    const isDone = !!state.completed[lesson.id];
+    const isStarred = !!state.starred[lesson.id];
+    if (ui.statusFilter === 'done' && !isDone) return false;
+    if (ui.statusFilter === 'todo' && isDone) return false;
+    if (ui.statusFilter === 'starred' && !isStarred) return false;
+
+    if (ui.kindFilter !== 'all') {
+      if (!lesson.links.some((l) => l.kind === ui.kindFilter)) return false;
+    }
+
+    if (ui.search.trim()) {
+      const q = normalizeVi(ui.search.trim());
+      const hay = normalizeVi(
+        `${lesson.stt} ${lesson.title} ${state.notes[lesson.id] || ''} ${lesson.links.map((l) => l.label).join(' ')}`
+      );
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }
+
+  function renderTabView(tab) {
+    const s = getTabStats(tab);
+    const tabSheetUrl = getTabSheetUrl(tab);
+    const headerLinksHtml = tab.headerLinks
+      .map(
+        (l) =>
+          `<a class="btn btn-outline btn-sm" href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer">${getKindIcon(l.kind)} ${escapeHtml(l.label)}</a>`
+      )
+      .join('');
+
+    const notesHtml = tab.notes.length
+      ? `<div class="notice-banner">${tab.notes.map((n) => `<div>• ${escapeHtml(n)}</div>`).join('')}</div>`
+      : '';
+
+    let visibleCount = 0;
+    const sectionsHtml = tab.sections
+      .map((sec) => {
+        const filteredLessons = sec.lessons.filter(lessonMatchesFilters);
+        const secDone = sec.lessons.filter((l) => state.completed[l.id]).length;
+        const secTotal = sec.lessons.length;
+        const hasSearchOrFilter = ui.search.trim() || ui.statusFilter !== 'all' || ui.kindFilter !== 'all';
+        if (hasSearchOrFilter && filteredLessons.length === 0) return '';
+        visibleCount += filteredLessons.length;
+
+        const isCollapsed = !!state.collapsed[sec.id] && !ui.search.trim();
+        const resHtml = sec.resources.length
+          ? `<div class="section-resources">
+              <strong>Tài nguyên phần này:</strong>
+              ${sec.resources
+                .map(
+                  (r) =>
+                    `<a class="link-pill link-${escapeHtml(r.kind)}" href="${escapeHtml(r.url)}" target="_blank" rel="noopener noreferrer">${getKindIcon(r.kind)} ${escapeHtml(r.label)}</a>`
+                )
+                .join('')}
+            </div>`
+          : '';
+
+        const lessonsHtml = filteredLessons
+          .map((l) => {
+            const done = !!state.completed[l.id];
+            const starred = !!state.starred[l.id];
+            const note = (state.notes[l.id] || '').trim();
+            const linksHtml = l.links
+              .map(
+                (lk) =>
+                  `<a class="link-pill link-${escapeHtml(lk.kind)}" href="${escapeHtml(lk.url)}" target="_blank" rel="noopener noreferrer">${getKindIcon(lk.kind)} ${escapeHtml(lk.label)}</a>`
+              )
+              .join('');
+            return `
+              <div class="lesson-row ${done ? 'completed' : ''}" id="row-${escapeHtml(l.id)}">
+                <input class="lesson-check" type="checkbox" data-toggle-done="${escapeHtml(l.id)}" ${done ? 'checked' : ''} aria-label="Đánh dấu hoàn thành" />
+                <div class="lesson-main">
+                  <div class="lesson-title-line">
+                    <span class="lesson-stt">#${escapeHtml(l.stt)}</span>
+                    <span class="lesson-title">${escapeHtml(l.title)}</span>
+                  </div>
+                  ${note ? `<div class="lesson-note-preview">📝 ${escapeHtml(note)}</div>` : ''}
+                  ${linksHtml ? `<div class="lesson-links">${linksHtml}</div>` : ''}
+                </div>
+                <div class="lesson-actions">
+                  <button class="act-btn ${starred ? 'starred' : ''}" data-toggle-star="${escapeHtml(l.id)}" title="Đánh dấu cần ôn lại">
+                    ${starred ? '★' : '☆'}
+                  </button>
+                  <button class="act-btn ${note ? 'has-note' : ''}" data-edit-note="${escapeHtml(l.id)}" data-lesson-title="${escapeHtml(l.title)}" title="Ghi chú bài học">
+                    📝
+                  </button>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        return `
+          <section class="section-card ${isCollapsed ? 'collapsed' : ''}" data-sec-card="${escapeHtml(sec.id)}">
+            <div class="section-header" data-toggle-sec="${escapeHtml(sec.id)}">
+              <div class="section-title-wrap">
+                <span class="chevron">▼</span>
+                <span>${escapeHtml(sec.title)}</span>
+              </div>
+              <div class="section-meta">
+                <span class="sec-badge ${secTotal > 0 && secDone === secTotal ? 'done' : ''}">${secDone} / ${secTotal}</span>
+                ${
+                  secTotal > 0
+                    ? `<button class="btn btn-sm btn-outline" data-bulk-sec="${escapeHtml(sec.id)}" title="${secDone === secTotal ? 'Bỏ đánh dấu phần này' : 'Đánh dấu xong cả phần'}">
+                        ${secDone === secTotal ? '↺ Bỏ xong' : '✓ Xong phần'}
+                      </button>`
+                    : ''
+                }
+              </div>
+            </div>
+            <div class="section-body">
+              ${resHtml}
+              <div class="lesson-list">${lessonsHtml || '<div class="empty-state">Không có bài học nào trong mục này.</div>'}</div>
+            </div>
+          </section>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="page-header">
+        <div>
+          <span class="badge-green">${escapeHtml(tab.level)}</span>
+          <h2>${escapeHtml(tab.name)}</h2>
+          <p class="page-desc">${escapeHtml(tab.description)} — Hoàn thành <strong>${s.done}/${s.total}</strong> bài (${s.pct}%).</p>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <a class="btn btn-soft-green btn-sm" href="${escapeHtml(tabSheetUrl)}" target="_blank" rel="noopener noreferrer">↗ Mở tab này trên Google Sheets</a>
+          ${headerLinksHtml}
+        </div>
+      </div>
+
+      ${notesHtml}
+
+      <div class="toolbar">
+        <div class="toolbar-top">
+          <div class="search-wrap">
+            <input id="searchInput" class="input" type="search" placeholder="Tìm bài học, Part, chủ đề, ghi chú... (vd: Part 5, quá khứ, ETS 2026)" value="${escapeHtml(ui.search)}" />
+          </div>
+          <button id="expandAllBtn" class="btn btn-outline btn-sm">Mở hết</button>
+          <button id="collapseAllBtn" class="btn btn-outline btn-sm">Thu gọn</button>
+        </div>
+        <div class="toolbar-filters">
+          <div class="pill-group">
+            ${[
+              ['all', 'Tất cả'],
+              ['todo', 'Chưa học'],
+              ['done', 'Đã xong'],
+              ['starred', '★ Cần ôn'],
+            ]
+              .map(
+                ([k, lbl]) =>
+                  `<button class="filter-pill ${ui.statusFilter === k ? 'active' : ''}" data-status-filter="${k}">${lbl}</button>`
+              )
+              .join('')}
+          </div>
+          <div class="pill-group">
+            ${[
+              ['all', 'Mọi tài nguyên'],
+              ['exam', '📄 Đề'],
+              ['lecture', '🎬 Bài giảng'],
+              ['audio', '🎧 File nghe'],
+              ['online', '🌐 Thi online'],
+              ['answer', '✅ Đáp án'],
+            ]
+              .map(
+                ([k, lbl]) =>
+                  `<button class="filter-pill ${ui.kindFilter === k ? 'active' : ''}" data-kind-filter="${k}">${lbl}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+      </div>
+
+      <div id="sectionsContainer">
+        ${sectionsHtml || `<div class="panel empty-state">Không tìm thấy bài học nào khớp bộ lọc (${visibleCount} kết quả).</div>`}
+      </div>
+    `;
   }
 
   function renderMain() {
@@ -799,6 +1007,8 @@
       container.innerHTML = renderTabView(tab);
       bindTabEvents(tab);
     }
+    renderBreadcrumb();
+    syncMobileBottomNav();
   }
 
   function renderAll() {
@@ -806,8 +1016,22 @@
     renderMain();
   }
 
-  // Event Binders
+  // ================= EVENT BINDERS =================
   function bindDashboardEvents() {
+    const heroBtn = document.getElementById('heroGoRoadmapBtn');
+    if (heroBtn) {
+      heroBtn.addEventListener('click', () => {
+        ui.activeView = 'roadmap';
+        renderAll();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    }
+
+    const dashSheetsBtn = document.getElementById('dashSheetsBtn');
+    if (dashSheetsBtn) {
+      dashSheetsBtn.addEventListener('click', openSheetsModal);
+    }
+
     const targetSel = document.getElementById('targetSelect');
     if (targetSel) {
       targetSel.addEventListener('change', (e) => {
@@ -817,6 +1041,10 @@
         showToast(`Đã cập nhật mục tiêu: ${state.targetScore}+ điểm`);
       });
     }
+
+    document.querySelectorAll('[data-stop-prop]').forEach((a) => {
+      a.addEventListener('click', (e) => e.stopPropagation());
+    });
 
     document.querySelectorAll('[data-open-tab]').forEach((card) => {
       card.addEventListener('click', () => {
@@ -873,6 +1101,32 @@
             row.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }
         }, 60);
+      });
+    });
+  }
+
+  function bindRoadmapEvents() {
+    document.querySelectorAll('[data-roadmap-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tabId = btn.dataset.roadmapTab;
+        const secId = btn.dataset.roadmapSec;
+        ui.activeView = tabId;
+        ui.statusFilter = 'all';
+        ui.kindFilter = 'all';
+        ui.search = '';
+        if (secId && state.collapsed[secId]) {
+          delete state.collapsed[secId];
+          saveState();
+        }
+        renderAll();
+        if (secId) {
+          setTimeout(() => {
+            const el = document.querySelector(`[data-sec-card="${secId}"]`);
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }, 60);
+        } else {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
       });
     });
   }
@@ -979,7 +1233,294 @@
     });
   }
 
-  // Note Modal
+  // ================= MODALS: AUTH & SUPABASE =================
+  function renderAuthModal() {
+    const body = document.getElementById('authModalBody');
+    const cfg = Bridge.getSupabaseConfig();
+
+    if (authState.user) {
+      const meta = authState.user.user_metadata || {};
+      const name = meta.full_name || meta.display_name || authState.user.email;
+      const avatar = meta.avatar_url || meta.picture || '';
+      const hasGoogleToken = Boolean(Bridge.getStoredGoogleToken(authState.session));
+
+      body.innerHTML = `
+        <div class="alert-ok">
+          Đang đăng nhập: <strong>${escapeHtml(name)}</strong> (${escapeHtml(authState.user.email || '')})
+          ${authState.lastSyncedAt ? `<div style="font-weight:500;margin-top:4px;">Đồng bộ gần nhất: ${new Date(authState.lastSyncedAt).toLocaleString('vi-VN')}</div>` : ''}
+        </div>
+
+        <div class="box-panel">
+          <h4>☁️ Đồng bộ dữ liệu học tập</h4>
+          <p class="page-desc" style="font-size:0.8rem;">
+            ${hasGoogleToken ? '✅ Đã có Google Token — có thể đọc trực tiếp Google Trang tính.' : 'ℹ️ Nếu muốn đọc trực tiếp Google Trang tính riêng tư, hãy bấm "Cấp quyền lại với Google".'}
+          </p>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <button class="btn btn-primary btn-sm" id="modalSyncUpBtn">⬆ Đẩy tiến độ lên Cloud</button>
+            <button class="btn btn-outline btn-sm" id="modalSyncPullBtn">⬇ Tải tiến độ từ Cloud</button>
+            <button class="btn btn-soft-green btn-sm" id="modalGoogleReconnectBtn">🔄 Cấp quyền Google Sheets</button>
+            <button class="btn btn-danger-ghost btn-sm" id="modalSignOutBtn">Đăng xuất</button>
+          </div>
+        </div>
+
+        <div class="box-panel">
+          <h4>🗄 Cấu hình Supabase Project (${cfg.isCustom ? 'Tùy chỉnh' : 'Mặc định GreenLearn'})</h4>
+          <div class="form-grid">
+            <label class="form-label">Supabase Project URL</label>
+            <input id="sbUrlInput" class="input" type="url" value="${escapeHtml(cfg.url)}" />
+            <label class="form-label">Supabase Anon / Publishable Key</label>
+            <input id="sbKeyInput" class="input" type="text" value="${escapeHtml(cfg.anonKey)}" />
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary btn-sm" id="saveSbCfgBtn">Lưu cấu hình Supabase</button>
+            <button class="btn btn-outline btn-sm" id="copySqlBtn">📋 Copy SQL tạo bảng toeic_user_state</button>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('modalSyncUpBtn').addEventListener('click', () => syncUpNow(false));
+      document.getElementById('modalSyncPullBtn').addEventListener('click', () => syncDownAndMerge(authState.user, false));
+      document.getElementById('modalGoogleReconnectBtn').addEventListener('click', async () => {
+        try {
+          await Bridge.signInWithGoogle(true);
+        } catch (err) {
+          showToast(err.message || 'Không thể kết nối Google OAuth.');
+        }
+      });
+      document.getElementById('modalSignOutBtn').addEventListener('click', async () => {
+        await Bridge.signOut();
+        authState.user = null;
+        authState.session = null;
+        authState.syncStatus = 'local';
+        updateCloudIndicators();
+        renderAuthModal();
+        showToast('Đã đăng xuất.');
+      });
+    } else {
+      body.innerHTML = `
+        <div class="box-panel">
+          <h4>1. Đăng nhập nhanh bằng Google (Khuyên dùng)</h4>
+          <p class="page-desc" style="font-size:0.8rem;">
+            Đăng nhập 1 chạm để đồng bộ tiến độ giữa máy tính &amp; điện thoại qua Supabase, đồng thời cấp quyền đọc trực tiếp Google Trang tính.
+          </p>
+          <button class="btn btn-google" id="modalGoogleBtn">
+            <svg width="16" height="16" viewBox="0 0 24 24">
+              <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+              <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+              <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
+              <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
+            </svg>
+            <span>Tiếp tục với Google</span>
+          </button>
+          <div id="authModalMsg" class="alert-warn hidden"></div>
+        </div>
+
+        <div class="divider-text">hoặc dùng Email / Mật khẩu Supabase</div>
+
+        <form id="emailAuthForm" class="box-panel">
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="filter-pill ${ui.authMode === 'signin' ? 'active' : ''}" id="tabSignInBtn">Đăng nhập</button>
+            <button type="button" class="filter-pill ${ui.authMode === 'signup' ? 'active' : ''}" id="tabSignUpBtn">Đăng ký mới</button>
+          </div>
+          ${ui.authMode === 'signup' ? `<input id="authNameInput" class="input" type="text" placeholder="Tên hiển thị (VD: Nhật)" />` : ''}
+          <input id="authEmailInput" class="input" type="email" placeholder="Email của bạn" required />
+          <input id="authPassInput" class="input" type="password" placeholder="Mật khẩu (tối thiểu 6 ký tự)" required />
+          <button type="submit" class="btn btn-primary">${ui.authMode === 'signin' ? 'Đăng nhập bằng Email' : 'Tạo tài khoản mới'}</button>
+        </form>
+
+        <details class="box-panel">
+          <summary style="cursor:pointer;font-size:0.84rem;font-weight:700;">⚙ Cấu hình Supabase Project riêng &amp; SQL (${cfg.isCustom ? 'Đang dùng project riêng' : 'Đang dùng project mặc định'})</summary>
+          <div class="form-grid" style="margin-top:10px;">
+            <label class="form-label">Supabase Project URL</label>
+            <input id="sbUrlInput" class="input" type="url" value="${escapeHtml(cfg.url)}" />
+            <label class="form-label">Supabase Anon Key</label>
+            <input id="sbKeyInput" class="input" type="text" value="${escapeHtml(cfg.anonKey)}" />
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+              <button type="button" class="btn btn-primary btn-sm" id="saveSbCfgBtn">Lưu cấu hình</button>
+              <button type="button" class="btn btn-outline btn-sm" id="resetSbCfgBtn">Dùng mặc định</button>
+              <button type="button" class="btn btn-outline btn-sm" id="copySqlBtn">📋 Copy SQL tạo bảng</button>
+            </div>
+            <pre class="code-box">${escapeHtml(Bridge.SQL_SCHEMA)}</pre>
+          </div>
+        </details>
+      `;
+
+      const showAuthErr = (m) => {
+        const box = document.getElementById('authModalMsg');
+        box.textContent = m;
+        box.classList.remove('hidden');
+      };
+
+      document.getElementById('modalGoogleBtn').addEventListener('click', async () => {
+        try {
+          await Bridge.signInWithGoogle(true);
+        } catch (err) {
+          showAuthErr(err.message || 'Chưa bật Google OAuth trên Supabase hoặc redirect URL chưa được thêm.');
+        }
+      });
+
+      document.getElementById('tabSignInBtn').addEventListener('click', () => {
+        ui.authMode = 'signin';
+        renderAuthModal();
+      });
+      document.getElementById('tabSignUpBtn').addEventListener('click', () => {
+        ui.authMode = 'signup';
+        renderAuthModal();
+      });
+
+      document.getElementById('emailAuthForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = document.getElementById('authEmailInput').value;
+        const pass = document.getElementById('authPassInput').value;
+        const nameEl = document.getElementById('authNameInput');
+        try {
+          if (ui.authMode === 'signup') {
+            await Bridge.signUpWithEmail(email, pass, nameEl ? nameEl.value : '');
+            showToast('Đăng ký thành công! Nếu được yêu cầu, hãy kiểm tra email để xác nhận.');
+          } else {
+            const res = await Bridge.signInWithEmail(email, pass);
+            if (res.session) {
+              authState.session = res.session;
+              authState.user = res.session.user;
+              await syncDownAndMerge(authState.user, false);
+              updateCloudIndicators();
+              renderAuthModal();
+            }
+          }
+        } catch (err) {
+          showAuthErr(err.message || 'Đăng nhập thất bại.');
+        }
+      });
+    }
+
+    const saveSbBtn = document.getElementById('saveSbCfgBtn');
+    if (saveSbBtn) {
+      saveSbBtn.addEventListener('click', () => {
+        const u = document.getElementById('sbUrlInput').value;
+        const k = document.getElementById('sbKeyInput').value;
+        Bridge.saveSupabaseConfig(u, k);
+        showToast('Đã lưu cấu hình Supabase!');
+        renderAuthModal();
+      });
+    }
+
+    const resetSbBtn = document.getElementById('resetSbCfgBtn');
+    if (resetSbBtn) {
+      resetSbBtn.addEventListener('click', () => {
+        Bridge.saveSupabaseConfig('', '');
+        showToast('Đã khôi phục Supabase mặc định.');
+        renderAuthModal();
+      });
+    }
+
+    const copySqlBtn = document.getElementById('copySqlBtn');
+    if (copySqlBtn) {
+      copySqlBtn.addEventListener('click', async () => {
+        await navigator.clipboard.writeText(Bridge.SQL_SCHEMA);
+        showToast('Đã copy SQL schema vào clipboard!');
+      });
+    }
+  }
+
+  function openAuthModal() {
+    renderAuthModal();
+    document.getElementById('authModal').classList.remove('hidden');
+  }
+
+  function closeAuthModal() {
+    document.getElementById('authModal').classList.add('hidden');
+  }
+
+  // ================= MODAL: GOOGLE SHEETS =================
+  function renderSheetsModal() {
+    const body = document.getElementById('sheetsModalBody');
+    const currentUrl = state.sheetUrl || DATA.sourceUrl;
+    const isCustomData = Boolean(Bridge.loadCustomSheetData());
+    const hasGoogleToken = Boolean(Bridge.getStoredGoogleToken(authState.session));
+
+    body.innerHTML = `
+      <div class="box-panel">
+        <h4>📊 Nguồn Google Trang tính đang liên kết</h4>
+        <label class="form-label">URL hoặc Spreadsheet ID</label>
+        <input id="sheetUrlInput" class="input" type="text" value="${escapeHtml(currentUrl)}" placeholder="https://docs.google.com/spreadsheets/d/.../edit" />
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;">
+          <button class="btn btn-primary btn-sm" id="syncSheetNowBtn">🔄 Đồng bộ dữ liệu từ Trang tính</button>
+          <a class="btn btn-outline btn-sm" id="openExternalSheetBtn" href="${escapeHtml(currentUrl)}" target="_blank" rel="noopener noreferrer">↗ Mở trên Google Sheets</a>
+          ${isCustomData ? `<button class="btn btn-danger-ghost btn-sm" id="resetDefaultSheetBtn">↺ Về bộ dữ liệu gốc</button>` : ''}
+        </div>
+        <div id="sheetsStatusBox" class="${hasGoogleToken ? 'alert-ok' : 'alert-warn'}">
+          ${
+            hasGoogleToken
+              ? '✅ Đã kết nối Google Sheets Token — có thể đọc trực tiếp các tab & link nhúng từ Trang tính của bạn.'
+              : 'ℹ️ Nếu Trang tính tắt quyền Export công khai, hãy bấm "Kết nối Google / Supabase" → "Tiếp tục với Google" để cấp quyền đọc Sheets API trực tiếp.'
+          }
+        </div>
+      </div>
+
+      <div class="box-panel">
+        <h4>📋 Xuất nhanh bảng tiến độ sang Google Sheets cá nhân</h4>
+        <p class="page-desc" style="font-size:0.8rem;">
+          Sao chép bảng thống kê tiến độ 7 khóa học + điểm thi thử (định dạng TSV chuẩn cột), sau đó mở một Google Sheet mới và bấm <strong>Ctrl + V</strong> để lưu trữ trên Drive của bạn.
+        </p>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <button class="btn btn-soft-green btn-sm" id="copyTsvBtn">📋 Copy bảng tiến độ (TSV)</button>
+          <a class="btn btn-outline btn-sm" href="https://sheets.new" target="_blank" rel="noopener noreferrer">+ Tạo Google Sheet mới (sheets.new)</a>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('syncSheetNowBtn').addEventListener('click', async () => {
+      const urlVal = document.getElementById('sheetUrlInput').value.trim();
+      const statusBox = document.getElementById('sheetsStatusBox');
+      try {
+        statusBox.className = 'alert-warn';
+        statusBox.textContent = 'Đang kết nối và đọc dữ liệu từ Google Sheets...';
+        const token = Bridge.getStoredGoogleToken(authState.session);
+        const newData = await Bridge.fetchSpreadsheetFromGoogle(urlVal, token);
+        DATA = newData;
+        state.sheetUrl = newData.sourceUrl;
+        ui.activeView = 'dashboard';
+        saveState();
+        renderAll();
+        renderSheetsModal();
+        showToast(`Đã đồng bộ ${newData.tabs.length} tab từ Google Sheets!`);
+      } catch (err) {
+        statusBox.className = 'alert-warn';
+        statusBox.textContent = err.message || 'Không thể đọc Google Sheets.';
+      }
+    });
+
+    const resetBtn = document.getElementById('resetDefaultSheetBtn');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        Bridge.clearCustomSheetData();
+        DATA = BASE_DATA;
+        state.sheetUrl = BASE_DATA.sourceUrl;
+        ui.activeView = 'dashboard';
+        saveState();
+        renderAll();
+        renderSheetsModal();
+        showToast('Đã khôi phục bộ dữ liệu mặc định (811 bài học).');
+      });
+    }
+
+    document.getElementById('copyTsvBtn').addEventListener('click', async () => {
+      const tsv = Bridge.buildProgressTSV(DATA, state);
+      await navigator.clipboard.writeText(tsv);
+      showToast('Đã copy bảng tiến độ! Dán (Ctrl+V) thẳng vào Google Sheets.');
+    });
+  }
+
+  function openSheetsModal() {
+    renderSheetsModal();
+    document.getElementById('sheetsModal').classList.remove('hidden');
+  }
+
+  function closeSheetsModal() {
+    document.getElementById('sheetsModal').classList.add('hidden');
+  }
+
+  // ================= NOTE MODAL =================
   function openNoteModal(lessonId, title) {
     ui.editingLessonId = lessonId;
     document.getElementById('noteLessonName').textContent = title;
@@ -993,19 +1534,19 @@
     document.getElementById('noteModal').classList.add('hidden');
   }
 
-  // Mobile sidebar
+  // ================= MOBILE SIDEBAR =================
   function closeMobileSidebar() {
     document.getElementById('sidebar').classList.remove('open');
     document.getElementById('sidebarBackdrop').classList.remove('show');
   }
 
-  // Export / Import
+  // ================= EXPORT / IMPORT =================
   function exportProgress() {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `toeic-progress-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `greentoeic-progress-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('Đã tải file sao lưu tiến độ.');
@@ -1029,13 +1570,47 @@
     reader.readAsText(file);
   }
 
-  // Init
-  function init() {
+  // ================= INIT =================
+  async function init() {
     applyTheme();
     renderAll();
 
+    // Brand Home button
+    document.getElementById('brandHomeBtn').addEventListener('click', () => {
+      ui.activeView = 'dashboard';
+      ui.search = '';
+      renderAll();
+    });
+
+    // Sidebar quick search -> searches in current tab (or jumps to Nghe-Doc if on Dashboard)
+    const sideSearch = document.getElementById('sidebarSearchInput');
+    if (sideSearch) {
+      sideSearch.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          const val = sideSearch.value.trim();
+          if (!val) return;
+          if (ui.activeView === 'dashboard' || ui.activeView === 'roadmap') {
+            ui.activeView = DATA.tabs[0]?.id || 'dashboard';
+          }
+          ui.search = val;
+          closeMobileSidebar();
+          renderAll();
+        }
+      });
+    }
+
+    // Pet Streak check-in
+    const petEl = document.getElementById('petWidget');
+    petEl.addEventListener('click', checkInToday);
+    petEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        checkInToday();
+      }
+    });
+
+    // Topbar buttons
     document.getElementById('themeToggle').addEventListener('click', toggleTheme);
-    document.getElementById('themeToggleMobile').addEventListener('click', toggleTheme);
     document.getElementById('exportBtn').addEventListener('click', exportProgress);
     document.getElementById('importInput').addEventListener('change', (e) => {
       if (e.target.files && e.target.files[0]) {
@@ -1043,13 +1618,27 @@
         e.target.value = '';
       }
     });
+    document.getElementById('openAuthModalBtn').addEventListener('click', openAuthModal);
+    document.getElementById('openSheetsModalBtn').addEventListener('click', openSheetsModal);
 
+    // Mobile Bottom Nav
+    document.querySelectorAll('[data-mb-view]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.activeView = btn.dataset.mbView;
+        renderAll();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+    document.getElementById('mbSheetsBtn').addEventListener('click', openSheetsModal);
+
+    // Mobile Drawer
     document.getElementById('menuToggle').addEventListener('click', () => {
       document.getElementById('sidebar').classList.add('open');
       document.getElementById('sidebarBackdrop').classList.add('show');
     });
     document.getElementById('sidebarBackdrop').addEventListener('click', closeMobileSidebar);
 
+    // Note Modal
     document.getElementById('closeNoteModal').addEventListener('click', closeNoteModal);
     document.getElementById('cancelNoteBtn').addEventListener('click', closeNoteModal);
     document.getElementById('saveNoteBtn').addEventListener('click', () => {
@@ -1073,6 +1662,52 @@
     document.getElementById('noteModal').addEventListener('click', (e) => {
       if (e.target.id === 'noteModal') closeNoteModal();
     });
+
+    // Auth & Sheets Modal close
+    document.getElementById('closeAuthModal').addEventListener('click', closeAuthModal);
+    document.getElementById('authModal').addEventListener('click', (e) => {
+      if (e.target.id === 'authModal') closeAuthModal();
+    });
+    document.getElementById('closeSheetsModal').addEventListener('click', closeSheetsModal);
+    document.getElementById('sheetsModal').addEventListener('click', (e) => {
+      if (e.target.id === 'sheetsModal') closeSheetsModal();
+    });
+
+    // Escape closes any open modal
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeNoteModal();
+        closeAuthModal();
+        closeSheetsModal();
+        closeMobileSidebar();
+      }
+    });
+
+    // Initialize Supabase Session (if SDK loaded)
+    try {
+      const session = await Bridge.getSession();
+      if (session && session.user) {
+        authState.session = session;
+        authState.user = session.user;
+        updateCloudIndicators();
+        await syncDownAndMerge(session.user, true);
+      } else {
+        updateCloudIndicators();
+      }
+      const client = Bridge.getClient();
+      if (client) {
+        client.auth.onAuthStateChange(async (_event, nextSession) => {
+          authState.session = nextSession;
+          authState.user = nextSession ? nextSession.user : null;
+          if (nextSession && nextSession.provider_token) {
+            localStorage.setItem('green_toeic_google_token', nextSession.provider_token);
+          }
+          updateCloudIndicators();
+        });
+      }
+    } catch (err) {
+      console.warn('Supabase session check skipped:', err);
+    }
   }
 
   document.addEventListener('DOMContentLoaded', init);
