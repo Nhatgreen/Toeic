@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quản Lý Học TOEIC 4 Kỹ Năng (0–850+) — Cô Mai Phương</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Mobile Header -->
+    <header class="mobile-topbar">
+      <button id="menuToggle" class="icon-btn" aria-label="Mở menu">☰</button>
+      <div class="mobile-title">TOEIC 4 Kỹ Năng (0–850+)</div>
+      <button id="themeToggleMobile" class="icon-btn" aria-label="Đổi giao diện">🌓</button>
+    </header>
+
+    <!-- Sidebar -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-badge">TOEIC 0–850+</div>
+        <h1>Lộ Trình Cô Mai Phương</h1>
+        <p class="brand-sub">Quản lý tiến độ 4 kỹ năng &amp; kho đề</p>
+      </div>
+
+      <div class="overall-card">
+        <div class="overall-row">
+          <span>Tiến độ tổng</span>
+          <strong id="overallPercent">0%</strong>
+        </div>
+        <div class="progress-track">
+          <div id="overallBar" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <div class="overall-meta">
+          <span id="overallCount">0 / 0 bài</span>
+          <span id="overallStarCount">★ 0 cần ôn</span>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="navList" aria-label="Danh mục khóa học">
+        <!-- Populated by JS -->
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="footer-actions">
+          <button id="themeToggle" class="btn btn-ghost btn-sm" title="Chuyển chế độ Sáng / Tối">🌓 Giao diện</button>
+          <button id="exportBtn" class="btn btn-ghost btn-sm" title="Xuất dữ liệu tiến độ JSON">⬇ Sao lưu</button>
+          <label class="btn btn-ghost btn-sm file-label" title="Khôi phục tiến độ từ file JSON">
+            ⬆ Khôi phục
+            <input type="file" id="importInput" accept="application/json" hidden />
+          </label>
+        </div>
+        <a id="sourceSheetLink" class="source-link" href="#" target="_blank" rel="noopener noreferrer">
+          ↗ Mở Google Sheets gốc
+        </a>
+      </div>
+    </aside>
+
+    <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <div id="viewContainer"></div>
+    </main>
+  </div>
+
+  <!-- Note Modal -->
+  <div id="noteModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="noteModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="noteModalTitle">Ghi chú bài học</h3>
+        <button id="closeNoteModal" class="icon-btn" aria-label="Đóng">✕</button>
+      </div>
+      <p id="noteLessonName" class="modal-subtitle"></p>
+      <textarea id="noteTextarea" rows="5" placeholder="Ví dụ: Đúng 25/30 câu, cần ôn lại phần thì hiện tại hoàn thành..."></textarea>
+      <div class="modal-actions">
+        <button id="deleteNoteBtn" class="btn btn-danger-ghost">Xóa ghi chú</button>
+        <div class="modal-actions-right">
+          <button id="cancelNoteBtn" class="btn btn-ghost">Hủy</button>
+          <button id="saveNoteBtn" class="btn btn-primary">Lưu ghi chú</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
